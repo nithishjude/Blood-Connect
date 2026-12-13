@@ -37,9 +37,19 @@ test('access control', async () => {
   assert.ok(!JSON.stringify((await donor('me')).data).includes('password'));
 });
 
-test('emergency request reaches eligible donors and reveals only responders', async () => {
+test('emergency request reaches only donors within 1 km and tells the seeker', async () => {
   const requester = await signIn('donor@test.com');
-  const input = { bloodType: 'O+', urgency: 'Critical', hospital: 'General Hospital', locality: 'Egmore', radiusKm: 10 };
+  const input = { bloodType: 'O+', urgency: 'Critical', hospital: 'General Hospital', lat: 13.0721, lng: 80.2592 };
+  const priyaDonor = await signIn('priya@demo.example');
+  // About 1.1 km north of the hospital: outside the radius.
+  assert.equal((await priyaDonor('donor/location', { lat: 13.082, lng: 80.2592 })).status, 200);
+  const seeker = await signIn('farhan@demo.example');
+  const none = await seeker('donor/requests', input);
+  assert.equal(none.data.notified, 0);
+  assert.match(none.data.message, /No O\+ compatible donor/);
+  assert.match((await seeker('donor/summary')).data.alerts[0].message, /within 1 km/);
+  // About 900 m away: inside.
+  await priyaDonor('donor/location', { lat: 13.0802, lng: 80.2592 });
   const sent = await requester('donor/requests', input);
   assert.equal(sent.status, 200);
   assert.equal(sent.data.notified, 1); // only Priya (O-, Egmore) is compatible; the requester is excluded
@@ -52,6 +62,7 @@ test('emergency request reaches eligible donors and reveals only responders', as
 
   const [request] = (await requester('donor/requests')).data.requests;
   assert.equal(request.responders[0].name, 'Priya Raman');
+  assert.match((await requester('donor/summary')).data.alerts[0].message, /Donor found: Priya Raman/);
   assert.equal((await priya(`requests/${request.id}/status`, { status: 'cancelled' })).status, 403);
   assert.equal((await requester(`requests/${request.id}/status`, { status: 'fulfilled' })).status, 200);
 });

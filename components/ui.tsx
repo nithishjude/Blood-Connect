@@ -78,6 +78,17 @@ export function useAction() {
   return { busy, act, toast };
 }
 
+export const currentPosition = () =>
+  new Promise<{ lat: number; lng: number; accuracy: number }>((resolve, reject) => {
+    const failed = () => reject(new Error('Could not get your location. Allow location access in your browser and try again.'));
+    if (!navigator.geolocation) return failed();
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => resolve({ lat: coords.latitude, lng: coords.longitude, accuracy: Math.round(coords.accuracy) }),
+      failed,
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  });
+
 export const formValues = (event: FormEvent<HTMLFormElement>) => {
   event.preventDefault();
   return Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;

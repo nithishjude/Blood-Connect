@@ -24,7 +24,7 @@ export default function RequestCard({ request: r, onChange }: { request: BloodRe
       {r.note && <p className="text-sm text-slate-500">{r.note}</p>}
       <p className="mt-1 text-sm text-slate-500">
         {r.requesterPhone ? <>Requested by {r.requester} (<a className="underline" href={`tel:${r.requesterPhone}`}>{r.requesterPhone}</a>) · </> : null}
-        {r.notified} alerted · {r.accepted} offered to help
+        {r.notified ? `${r.notified} alerted within 1 km · ${r.accepted} offered to help` : 'No donor found within 1 km'}
       </p>
       {r.responders.length > 0 && (
         <ul className="mt-2 space-y-1 text-sm">

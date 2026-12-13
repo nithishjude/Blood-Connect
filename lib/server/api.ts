@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import {
-  BLOOD_TYPES, LOCALITIES, LOCALITY_NAMES, POINTS_PER_DONATION, REWARDS, URGENCIES,
-  distanceKm, donorTypesFor, nextEligibleDate, type BloodType, type Role,
+  BLOOD_TYPES, LOCALITY_NAMES, POINTS_PER_DONATION, REWARDS, URGENCIES,
+  ALERT_RADIUS_M, distanceMeters, donorTypesFor, nearestArea, nextEligibleDate, type BloodType, type Role,
 } from '../domain.ts';
 import type { Config } from './config.ts';
 import { all, createBank, createUser, get, insert, now, run, transaction, verifyPassword, type Row } from './db.ts';
@@ -35,7 +35,11 @@ const bloodType = z.enum(BLOOD_TYPES, { error: 'Choose a blood type.' });
 const locality = z.enum(LOCALITY_NAMES as [string, ...string[]], { error: 'Choose an area.' });
 const age = z.coerce.number().int().min(18, 'Donors must be 18 to 65 years old.').max(65, 'Donors must be 18 to 65 years old.');
 
+const lat = z.number({ error: 'Share your location first.' }).min(-90).max(90);
+const lng = z.number({ error: 'Share your location first.' }).min(-180).max(180);
+
 const schemas = {
+  location: z.object({ lat, lng }),
   login: z.object({ identifier: text('Email, phone or ID'), password: z.string().min(1, 'Password is required.').max(200) }),
   donor: z.object({ name: text('Name'), email, phone, password, bloodType, age, locality, address: text('Address', 250) }),
   bank: z.object({
@@ -45,7 +49,7 @@ const schemas = {
   profile: z.object({ name: text('Name'), phone, age, locality, address: text('Address', 250), available: z.boolean() }),
   request: z.object({
     bloodType, urgency: z.enum(URGENCIES, { error: 'Choose an urgency level.' }), hospital: text('Hospital', 160),
-    locality, radiusKm: z.coerce.number().min(1).max(50), note: z.string().trim().max(300).default(''),
+    lat, lng, note: z.string().trim().max(300).default(''),
   }),
   status: z.object({ status: z.enum(['fulfilled', 'cancelled']) }),
   response: z.object({ response: z.enum(['accepted', 'declined']) }),
@@ -78,7 +82,7 @@ const toUser = (u: Row) => ({
   id: u.id, role: u.role as Role, name: u.name, username: u.username, email: u.email, phone: u.phone,
   bankId: u.bank_id, bankName: u.bank_name, bankStatus: u.bank_status, bloodType: u.blood_type, age: u.age,
   address: u.address, locality: u.locality, available: !!u.available, active: !!u.active, points: u.points,
-  lastDonationAt: u.last_donation_at, nextEligibleAt: nextEligibleDate(u.last_donation_at), createdAt: u.created_at,
+  hasLocation: u.lat !== null, lastDonationAt: u.last_donation_at, nextEligibleAt: nextEligibleDate(u.last_donation_at), createdAt: u.created_at,
 });
 
 function banks(db: DatabaseSync, onlyApproved: boolean) {
@@ -194,8 +198,15 @@ const routes: Route[] = [
     return { user: toUser(get(db, `${USER_SQL} WHERE u.id = ?`, user.id)!) };
   }],
 
-  ['POST', 'donor/alerts/:id', 'donor', ({ db, user, body, params }) => {
+  ['POST', 'donor/location', 'donor', ({ db, user, body }) => {
+    const p = parse(schemas.location, body);
+    run(db, 'UPDATE users SET lat = ?, lng = ? WHERE id = ?', p.lat, p.lng, user.id);
+    return { ok: true };
+  }],
+
+  ['POST', 'donor/alerts/:id', 'donor', async ({ db, config, user, body, params }) => {
     const { response } = parse(schemas.response, body);
+    const previous = get(db, 'SELECT response, request_id FROM alerts WHERE id = ? AND donor_id = ?', params[0], user.id);
     const changed = run(
       db,
       `UPDATE alerts SET response = ? WHERE id = ? AND donor_id = ?
@@ -203,6 +214,12 @@ const routes: Route[] = [
       response, params[0], user.id,
     ).changes;
     if (!changed) fail(404, 'This request is no longer open.');
+    if (response === 'accepted' && previous!.response !== 'accepted') {
+      const seeker = get(db, 'SELECT u.id, u.phone, u.email FROM requests r JOIN users u ON u.id = r.requester_id WHERE r.id = ?', previous!.request_id)!;
+      const message = `Donor found: ${user.name} (${user.blood_type}) can help. Call ${user.phone}.`;
+      insert(db, 'alerts', { donor_id: seeker.id, message, created_at: now() });
+      await notify(config, [seeker as any], 'A blood donor can help', message);
+    }
     return { ok: true };
   }],
 
@@ -215,29 +232,37 @@ const routes: Route[] = [
     }
     limit(`alert:${user.id}`, 3, 60);
     const types = donorTypesFor(input.bloodType);
+    const point: [number, number] = [input.lat, input.lng];
+    const area = nearestArea(point);
     const nearby = all(
       db,
-      `SELECT id, phone, email, locality, last_donation_at FROM users
-       WHERE role = 'donor' AND active = 1 AND available = 1 AND id <> ? AND blood_type IN (${types.map(() => '?').join(',')})`,
+      `SELECT id, phone, email, lat, lng, last_donation_at FROM users
+       WHERE role = 'donor' AND active = 1 AND available = 1 AND lat IS NOT NULL AND id <> ?
+       AND blood_type IN (${types.map(() => '?').join(',')})`,
       user.id, ...types,
     )
       .filter((d) => !nextEligibleDate(d.last_donation_at))
-      .map((d) => ({ ...d, km: distanceKm(LOCALITIES[input.locality], LOCALITIES[d.locality]) }))
-      .filter((d) => d.km <= input.radiusKm)
-      .sort((a, b) => a.km - b.km)
+      .map((d) => ({ ...d, metres: distanceMeters(point, [d.lat, d.lng]) }))
+      .filter((d) => d.metres <= ALERT_RADIUS_M)
+      .sort((a, b) => a.metres - b.metres)
       .slice(0, 100) as Row[];
 
-    const message = `${input.urgency} need for ${input.bloodType} blood at ${input.hospital}, ${input.locality}.` +
+    const message = `${input.urgency} need for ${input.bloodType} blood at ${input.hospital}.` +
       `${input.note ? ` ${input.note}` : ''} Sign in to BloodConnect to respond.`;
+    const outcome = nearby.length
+      ? `${nearby.length} compatible donor${nearby.length === 1 ? '' : 's'} within ${ALERT_RADIUS_M / 1000} km of ${input.hospital} ${nearby.length === 1 ? 'has' : 'have'} been alerted. You will be told when someone accepts.`
+      : `No ${input.bloodType} compatible donor is available within ${ALERT_RADIUS_M / 1000} km of ${input.hospital}. Please call a blood bank.`;
     transaction(db, () => {
       const requestId = insert(db, 'requests', {
         requester_id: user.id, blood_type: input.bloodType, urgency: input.urgency, hospital: input.hospital,
-        locality: input.locality, radius_km: input.radiusKm, note: input.note || null, created_at: now(),
+        locality: area, radius_km: ALERT_RADIUS_M / 1000, lat: input.lat, lng: input.lng, note: input.note || null, created_at: now(),
       });
       for (const d of nearby) insert(db, 'alerts', { request_id: requestId, donor_id: d.id, message, created_at: now() });
+      insert(db, 'alerts', { donor_id: user.id, message: outcome, created_at: now() });
     });
     const delivery = await notify(config, nearby as any, `${input.bloodType} blood needed`, message);
-    return { notified: nearby.length, delivery };
+    await notify(config, [user as any], 'Your blood request', outcome);
+    return { notified: nearby.length, message: outcome, delivery };
   }],
 
   ['POST', 'requests/:id/status', 'any', ({ db, user, body, params }) => {

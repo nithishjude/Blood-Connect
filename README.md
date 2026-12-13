@@ -192,7 +192,9 @@ sequenceDiagram
   S-->>R: Name and phone of donors who accepted
 ```
 
-A donor can have one open request per blood type and send at most 3 requests an hour. Each alerts up to 100 donors, nearest first.
+Only donors **within 1 km** of the pickup point are alerted (`ALERT_RADIUS_M` in `lib/domain.ts`). The seeker is told at once whether any were found, and again when one accepts. Matching uses GPS: donors save their location from the home page, and the seeker shares theirs with the request. Donor locations are never shown to other users. Browsers provide location only on `localhost` or over HTTPS.
+
+A donor can have one open request per blood type and send at most 3 requests an hour.
 
 ### Donation
 
@@ -233,6 +235,7 @@ All paths start with `/api`. Request and response bodies are JSON.
 | PATCH | `/donor/profile` | Donor | Update profile and availability |
 | GET | `/donor/requests` | Donor | Own requests |
 | POST | `/donor/requests` | Donor | Raise an emergency request |
+| POST | `/donor/location` | Donor | Save GPS location for matching |
 | POST | `/donor/alerts/:id` | Donor | Accept or decline an alert |
 | POST | `/donor/redeem` | Donor | Redeem points |
 | GET | `/staff/summary` | Staff | Own bank, stock and recent donations |
@@ -297,7 +300,7 @@ npm start
 
 ## Known limitations
 
-- Locations are approximate centres of Chennai areas, not exact addresses.
+- Donor locations are the last one they saved, not live tracking. Blood bank distances use approximate area centres.
 - Rate limits are held in memory and reset when the server restarts.
 - There is no password reset, or email and phone verification.
 - Real SMS and email delivery has not been tested.

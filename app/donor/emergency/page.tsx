@@ -1,24 +1,24 @@
 'use client';
 
-import type { FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import RequestCard from '@/components/RequestCard';
-import { useUser } from '@/components/Shell';
-import { api, AreaSelect, BloodSelect, Empty, Field, formValues, Loading, PageHeader, Select, useAction, useApi } from '@/components/ui';
-import { URGENCIES, type BloodRequest } from '@/lib/domain';
+import { api, BloodSelect, currentPosition, Empty, Field, formValues, Loading, PageHeader, Select, useAction, useApi } from '@/components/ui';
+import { ALERT_RADIUS_M, URGENCIES, type BloodRequest } from '@/lib/domain';
 
 export default function Emergency() {
-  const { user } = useUser();
+  const [point, setPoint] = useState<{ lat: number; lng: number; accuracy: number }>();
   const { data, error, reload } = useApi<{ requests: BloodRequest[] }>('donor/requests');
   const { busy, act, toast } = useAction();
 
   function submit(event: FormEvent<HTMLFormElement>) {
     const form = event.currentTarget;
     const values = formValues(event);
-    if (!window.confirm(`Send a ${values.urgency.toLowerCase()} alert for ${values.bloodType} to donors within ${values.radiusKm} km of ${values.locality}?`)) return;
+    if (!point) return toast('Share the pickup location first.', 'error');
+    if (!window.confirm(`Send a ${values.urgency.toLowerCase()} alert for ${values.bloodType} to donors within ${ALERT_RADIUS_M / 1000} km?`)) return;
     act(async () => {
-      const { notified, delivery } = await api('donor/requests', values);
-      const test = delivery.mode === 'simulated' ? ' (test mode: no messages were sent)' : '';
-      toast(notified ? `Alerted ${notified} compatible donor${notified === 1 ? '' : 's'}${test}.` : 'Request saved, but no eligible donors are in range. Try a wider radius or call a blood bank.');
+      const { notified, message, delivery } = await api('donor/requests', { ...values, lat: point.lat, lng: point.lng });
+      const test = delivery.mode === 'simulated' ? ' (Test mode: no SMS or email was sent.)' : '';
+      toast(message + test, notified ? 'success' : 'error');
       form.reset();
       await reload();
     });
@@ -26,18 +26,23 @@ export default function Emergency() {
 
   return (
     <>
-      <PageHeader title="Emergency request">We alert eligible, compatible donors near the hospital. Always call a blood bank too.</PageHeader>
+      <PageHeader title="Emergency request">We alert eligible, compatible donors within {ALERT_RADIUS_M / 1000} km and tell you whether any were found. Always call a blood bank too.</PageHeader>
       <form onSubmit={submit} className="card grid gap-4 sm:grid-cols-2">
         <Field label="Blood type needed"><BloodSelect placeholder="Select" required /></Field>
         <Field label="Urgency"><Select name="urgency" options={URGENCIES} /></Field>
-        <Field label="Hospital name"><input className="input" name="hospital" required /></Field>
-        <Field label="Hospital area"><AreaSelect placeholder="Select" defaultValue={user.locality ?? ''} required /></Field>
-        <Field label="Alert donors within">
-          <select className="input" name="radiusKm" defaultValue="10">
-            {[2, 5, 10, 25].map((r) => <option key={r} value={r}>{r} km</option>)}
-          </select>
-        </Field>
-        <Field label="Note (optional)"><input className="input" name="note" maxLength={300} placeholder="Ward, timing, contact person" /></Field>
+        <Field label="Hospital name" wide><input className="input" name="hospital" required /></Field>
+        <div className="rounded-xl bg-slate-100 p-3 sm:col-span-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="mr-auto text-sm text-slate-600">
+              {point ? `Location captured, accurate to about ${point.accuracy} m.` : 'Stand at the hospital or pickup point, then share your location.'}
+            </p>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => act(async () => setPoint(await currentPosition()))}>
+              {point ? 'Refresh location' : 'Use my current location'}
+            </button>
+          </div>
+          {point && point.accuracy > ALERT_RADIUS_M && <p className="mt-2 text-sm text-brand-700">This is less precise than the {ALERT_RADIUS_M / 1000} km search radius. Use a phone with GPS if you can.</p>}
+        </div>
+        <Field label="Note (optional)" wide><input className="input" name="note" maxLength={300} placeholder="Ward, timing, contact person" /></Field>
         <button className="btn btn-primary sm:col-span-2" disabled={busy}>{busy ? 'Sending…' : 'Send alert'}</button>
       </form>
 

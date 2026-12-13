@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import { BLOOD_TYPES } from '../domain.ts';
+import { BLOOD_TYPES, LOCALITIES } from '../domain.ts';
 import { loadConfig, type Config } from './config.ts';
 
 const SCHEMA = `
@@ -123,11 +123,26 @@ function seedDemo(db: DatabaseSync) {
   }
 }
 
+// Adds the GPS columns to databases created before GPS matching.
+function migrate(db: DatabaseSync) {
+  for (const table of ['users', 'requests']) {
+    if (all(db, `PRAGMA table_info(${table})`).some((c) => c.name === 'lat')) continue;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN lat REAL; ALTER TABLE ${table} ADD COLUMN lng REAL`);
+  }
+}
+
+// Demo donors sit at the centre of their area so the feature can be tried without real locations.
+function placeDemoDonors(db: DatabaseSync) {
+  const demo = all(db, "SELECT id, locality FROM users WHERE role = 'donor' AND lat IS NULL AND (email = 'donor@test.com' OR email LIKE '%@demo.example')");
+  for (const d of demo) run(db, 'UPDATE users SET lat = ?, lng = ? WHERE id = ?', ...LOCALITIES[d.locality], d.id);
+}
+
 export function openDatabase(config: Pick<Config, 'dbPath' | 'seedDemo' | 'adminPassword'>) {
   if (config.dbPath !== ':memory:') fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
   const db = new DatabaseSync(config.dbPath);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA);
+  migrate(db);
 
   if (!get(db, "SELECT 1 FROM users WHERE role = 'admin'")) {
     const password = config.adminPassword || (config.seedDemo ? 'admin123' : '');
@@ -137,6 +152,7 @@ export function openDatabase(config: Pick<Config, 'dbPath' | 'seedDemo' | 'admin
       if (config.seedDemo) seedDemo(db);
     });
   }
+  if (config.seedDemo) placeDemoDonors(db);
   return db;
 }
 

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import LocationCard from '@/components/LocationCard';
 import { useUser } from '@/components/Shell';
 import { api, Badge, date, Empty, Loading, PageHeader, Stat, useAction, useApi } from '@/components/ui';
 import type { Alert, Donation } from '@/lib/domain';
@@ -27,6 +28,8 @@ export default function DonorHome() {
         <Stat label="Eligibility" value={user.nextEligibleAt ? 'Resting' : 'Ready'}
           hint={user.nextEligibleAt ? `You can donate again on ${date(user.nextEligibleAt)}` : user.available ? 'You will receive nearby alerts' : 'Alerts are paused in your profile'} />
       </div>
+
+      <div className="mt-4"><LocationCard /></div>
 
       <Link href="/donor/emergency" className="btn btn-primary mt-4 w-full sm:w-auto">Request blood for an emergency</Link>
 

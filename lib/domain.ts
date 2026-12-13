@@ -41,6 +41,20 @@ export function distanceKm(a: [number, number], b: [number, number]) {
   return Math.round(12742 * Math.asin(Math.sqrt(h)) * 10) / 10;
 }
 
+// Emergency alerts go only to donors this close to the pickup point.
+export const ALERT_RADIUS_M = 1000;
+
+export function distanceMeters(a: [number, number], b: [number, number]) {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const h =
+    Math.sin(rad(b[0] - a[0]) / 2) ** 2 +
+    Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(rad(b[1] - a[1]) / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+}
+
+export const nearestArea = (point: [number, number]) =>
+  LOCALITY_NAMES.reduce((best, name) => (distanceMeters(point, LOCALITIES[name]) < distanceMeters(point, LOCALITIES[best]) ? name : best));
+
 export const DONATION_GAP_DAYS = 90;
 export const POINTS_PER_DONATION = 500;
 
@@ -62,7 +76,7 @@ export type User = {
   id: number; role: Role; name: string; username: string | null; email: string | null; phone: string | null;
   bankId: number | null; bankName: string | null; bankStatus: string | null;
   bloodType: BloodType | null; age: number | null; address: string | null; locality: string | null;
-  available: boolean; active: boolean; points: number; lastDonationAt: string | null;
+  available: boolean; active: boolean; hasLocation: boolean; points: number; lastDonationAt: string | null;
   nextEligibleAt: string | null; createdAt: string;
 };
 export type Bank = {
