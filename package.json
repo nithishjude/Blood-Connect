@@ -1,20 +1,36 @@
 {
-  "name": "my-v0-project",
-  "version": "0.1.0",
+  "name": "bloodconnect",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
-    "start": "node server.js",
-    "dev": "nodemon server.js",
-    "build": "echo 'no build script'"
+    "dev": "next dev -H 127.0.0.1",
+    "build": "next build",
+    "start": "next start",
+    "test": "node --experimental-strip-types --test test/api.test.ts",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@sendgrid/mail": "^8.1.5",
-    "body-parser": "^2.2.0",
-    "cors": "^2.8.5",
     "dotenv": "^17.2.1",
-    "express": "^5.1.0",
-    "nodemailer": "^7.0.5",
-    "path-to-regexp": "^8.2.0",
-    "twilio": "^5.8.0"
+    "leaflet": "^1.9.4",
+    "next": "^16.5.1",
+    "nodemailer": "^10.6.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "twilio": "^5.8.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/leaflet": "^1.9.23",
+    "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22.15"
   }
 }
