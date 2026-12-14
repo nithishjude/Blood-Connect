@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { handle } from '../lib/server/api.ts';
 import { loadConfig } from '../lib/server/config.ts';
 import { openDatabase } from '../lib/server/db.ts';
+import { widenDueRequests } from '../lib/server/matching.ts';
 
 const config = { ...loadConfig(), dbPath: ':memory:', seedDemo: true, adminPassword: '', live: false };
 const context = { config, db: openDatabase(config) };
@@ -37,34 +38,61 @@ test('access control', async () => {
   assert.ok(!JSON.stringify((await donor('me')).data).includes('password'));
 });
 
-test('emergency request reaches only donors within 1 km and tells the seeker', async () => {
+// Degrees of latitude north of the Egmore test hospital.
+const north = (km: number) => ({ lat: 13.0721 + km / 111.2, lng: 80.2592 });
+const hospital = { urgency: 'Critical', hospital: 'General Hospital', ...north(0) };
+
+test('a nearby donor is alerted at 1 km and only responders are revealed', async () => {
+  const priya = await signIn('priya@demo.example');
+  await priya('donor/location', north(0.9));
   const requester = await signIn('donor@test.com');
-  const input = { bloodType: 'O+', urgency: 'Critical', hospital: 'General Hospital', lat: 13.0721, lng: 80.2592 };
-  const priyaDonor = await signIn('priya@demo.example');
-  // About 1.1 km north of the hospital: outside the radius.
-  assert.equal((await priyaDonor('donor/location', { lat: 13.082, lng: 80.2592 })).status, 200);
-  const seeker = await signIn('farhan@demo.example');
-  const none = await seeker('donor/requests', input);
-  assert.equal(none.data.notified, 0);
-  assert.match(none.data.message, /No O\+ compatible donor/);
-  assert.match((await seeker('donor/summary')).data.alerts[0].message, /within 1 km/);
-  // About 900 m away: inside.
-  await priyaDonor('donor/location', { lat: 13.0802, lng: 80.2592 });
+  const input = { ...hospital, bloodType: 'O+' };
   const sent = await requester('donor/requests', input);
-  assert.equal(sent.status, 200);
-  assert.equal(sent.data.notified, 1); // only Priya (O-, Egmore) is compatible; the requester is excluded
+  assert.equal(sent.data.notified, 1);
+  assert.equal(sent.data.radiusKm, 1);
   assert.equal(sent.data.delivery.mode, 'simulated');
   assert.equal((await requester('donor/requests', input)).status, 409);
 
-  const priya = await signIn('priya@demo.example');
   const { alerts } = (await priya('donor/summary')).data;
   assert.equal((await priya(`donor/alerts/${alerts[0].id}`, { response: 'accepted' })).status, 200);
-
-  const [request] = (await requester('donor/requests')).data.requests;
-  assert.equal(request.responders[0].name, 'Priya Raman');
   assert.match((await requester('donor/summary')).data.alerts[0].message, /Donor found: Priya Raman/);
+
+  // An accepted request is never widened.
+  await widenDueRequests(context, Date.now() + 86400000);
+  const [request] = (await requester('donor/requests')).data.requests;
+  assert.equal(request.radiusKm, 1);
+  assert.equal(request.responders[0].name, 'Priya Raman');
   assert.equal((await priya(`requests/${request.id}/status`, { status: 'cancelled' })).status, 403);
   assert.equal((await requester(`requests/${request.id}/status`, { status: 'fulfilled' })).status, 200);
+});
+
+test('the search widens at once when empty, then again after waiting', async () => {
+  const priya = await signIn('priya@demo.example');
+  await priya('donor/location', north(2));
+  const joni = await signIn('donor@test.com');
+  await joni('donor/location', north(4));
+
+  const seeker = await signIn('farhan@demo.example');
+  const sent = await seeker('donor/requests', { ...hospital, bloodType: 'O+' });
+  assert.equal(sent.data.radiusKm, 3);
+  assert.equal(sent.data.notified, 1);
+
+  assert.equal(await widenDueRequests(context, Date.now() + 60000), 0); // too soon
+  assert.equal(await widenDueRequests(context, Date.now() + 6 * 60000), 1);
+  const [request] = (await seeker('donor/requests')).data.requests;
+  assert.equal(request.radiusKm, 5);
+  assert.equal(request.notified, 2); // Priya is not alerted twice
+});
+
+test('the seeker is told when nobody is within the widest radius', async () => {
+  const priya = await signIn('priya@demo.example');
+  await priya('donor/location', north(20));
+  const seeker = await signIn('meena@demo.example');
+  const sent = await seeker('donor/requests', { ...hospital, bloodType: 'O-' });
+  assert.equal(sent.data.notified, 0);
+  assert.equal(sent.data.radiusKm, 10);
+  assert.match(sent.data.message, /No more O- compatible donors/);
+  assert.match((await seeker('donor/summary')).data.alerts[0].message, /within 10 km/);
 });
 
 test('donations award points once per 90 days; rewards cannot overdraw', async () => {

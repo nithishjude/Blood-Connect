@@ -123,11 +123,17 @@ function seedDemo(db: DatabaseSync) {
   }
 }
 
-// Adds the GPS columns to databases created before GPS matching.
+// Adds columns introduced after a database was first created.
 function migrate(db: DatabaseSync) {
-  for (const table of ['users', 'requests']) {
-    if (all(db, `PRAGMA table_info(${table})`).some((c) => c.name === 'lat')) continue;
-    db.exec(`ALTER TABLE ${table} ADD COLUMN lat REAL; ALTER TABLE ${table} ADD COLUMN lng REAL`);
+  const columns = {
+    users: ['lat REAL', 'lng REAL', 'location_at TEXT'],
+    requests: ['lat REAL', 'lng REAL', 'next_widen_at TEXT'],
+  };
+  for (const [table, list] of Object.entries(columns)) {
+    const existing = all(db, `PRAGMA table_info(${table})`).map((c) => c.name);
+    for (const column of list) {
+      if (!existing.includes(column.split(' ')[0])) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`);
+    }
   }
 }
 

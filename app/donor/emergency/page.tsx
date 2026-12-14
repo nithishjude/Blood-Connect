@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import RequestCard from '@/components/RequestCard';
 import { api, BloodSelect, currentPosition, Empty, Field, formValues, Loading, PageHeader, Select, useAction, useApi } from '@/components/ui';
-import { ALERT_RADIUS_M, URGENCIES, type BloodRequest } from '@/lib/domain';
+import { ALERT_RADII_KM, ALERT_RADIUS_M, URGENCIES, type BloodRequest } from '@/lib/domain';
 
 export default function Emergency() {
   const [point, setPoint] = useState<{ lat: number; lng: number; accuracy: number }>();
@@ -14,7 +14,7 @@ export default function Emergency() {
     const form = event.currentTarget;
     const values = formValues(event);
     if (!point) return toast('Share the pickup location first.', 'error');
-    if (!window.confirm(`Send a ${values.urgency.toLowerCase()} alert for ${values.bloodType} to donors within ${ALERT_RADIUS_M / 1000} km?`)) return;
+    if (!window.confirm(`Send a ${values.urgency.toLowerCase()} alert for ${values.bloodType} to nearby donors?`)) return;
     act(async () => {
       const { notified, message, delivery } = await api('donor/requests', { ...values, lat: point.lat, lng: point.lng });
       const test = delivery.mode === 'simulated' ? ' (Test mode: no SMS or email was sent.)' : '';
@@ -26,7 +26,7 @@ export default function Emergency() {
 
   return (
     <>
-      <PageHeader title="Emergency request">We alert eligible, compatible donors within {ALERT_RADIUS_M / 1000} km and tell you whether any were found. Always call a blood bank too.</PageHeader>
+      <PageHeader title="Emergency request">We alert eligible, compatible donors within {ALERT_RADII_KM[0]} km, widen up to {ALERT_RADII_KM.at(-1)} km if nobody accepts, and keep you told. Always call a blood bank too.</PageHeader>
       <form onSubmit={submit} className="card grid gap-4 sm:grid-cols-2">
         <Field label="Blood type needed"><BloodSelect placeholder="Select" required /></Field>
         <Field label="Urgency"><Select name="urgency" options={URGENCIES} /></Field>

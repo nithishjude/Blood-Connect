@@ -20,6 +20,8 @@ export function loadConfig() {
     dbPath: env.DB_PATH || path.join(/*turbopackIgnore: true*/ process.cwd(), 'data', 'bloodbank.db'),
     seedDemo: env.SEED_DEMO ? env.SEED_DEMO === 'true' : env.NODE_ENV !== 'production',
     adminPassword: env.ADMIN_PASSWORD || '',
+    // Overrides the per-urgency wait before widening a search; useful for demos.
+    widenAfterSeconds: env.WIDEN_AFTER_SECONDS ? Number(env.WIDEN_AFTER_SECONDS) || undefined : undefined,
     // Real messages are sent only when NOTIFY_MODE=live.
     live: env.NOTIFY_MODE === 'live',
     twilio: {

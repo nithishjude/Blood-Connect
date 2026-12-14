@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useContext, useEffect, type ReactNode } from 'react';
 import type { Role, User } from '@/lib/domain';
+import Notifier from './Notifier';
 import { api, Loading, useApi } from './ui';
 
 const NAV: Record<Role, [href: string, label: string][]> = {
@@ -62,7 +63,12 @@ export default function Shell({ role, children }: { role: Role; children: ReactN
               {user.bankStatus === 'suspended' ? 'Contact an administrator.' : 'An administrator needs to verify your license before you can use the staff tools.'}
             </p>
           </div>
-        ) : children}
+        ) : (
+          <>
+            {role === 'donor' && <Notifier />}
+            {children}
+          </>
+        )}
       </main>
       <nav className="fixed inset-x-0 bottom-0 z-40 flex justify-around border-t border-slate-200 bg-white p-2 md:hidden">{links}</nav>
     </UserContext.Provider>

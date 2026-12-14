@@ -41,8 +41,10 @@ export function distanceKm(a: [number, number], b: [number, number]) {
   return Math.round(12742 * Math.asin(Math.sqrt(h)) * 10) / 10;
 }
 
-// Emergency alerts go only to donors this close to the pickup point.
-export const ALERT_RADIUS_M = 1000;
+// Alerts start close to the pickup point and widen while nobody has accepted.
+export const ALERT_RADII_KM = [1, 3, 5, 10];
+export const ALERT_RADIUS_M = ALERT_RADII_KM[0] * 1000;
+export const WIDEN_AFTER_MINUTES = { Critical: 5, Urgent: 15, Normal: 30 };
 
 export function distanceMeters(a: [number, number], b: [number, number]) {
   const rad = (d: number) => (d * Math.PI) / 180;
@@ -76,7 +78,7 @@ export type User = {
   id: number; role: Role; name: string; username: string | null; email: string | null; phone: string | null;
   bankId: number | null; bankName: string | null; bankStatus: string | null;
   bloodType: BloodType | null; age: number | null; address: string | null; locality: string | null;
-  available: boolean; active: boolean; hasLocation: boolean; points: number; lastDonationAt: string | null;
+  available: boolean; active: boolean; hasLocation: boolean; locationAt: string | null; points: number; lastDonationAt: string | null;
   nextEligibleAt: string | null; createdAt: string;
 };
 export type Bank = {
@@ -88,7 +90,7 @@ export type Alert = {
   requestStatus: string | null; bloodType: BloodType | null; urgency: string | null; hospital: string | null;
 };
 export type BloodRequest = {
-  id: number; bloodType: BloodType; urgency: string; hospital: string; locality: string; radiusKm: number;
+  id: number; bloodType: BloodType; urgency: string; hospital: string; locality: string; radiusKm: number; nextWidenAt: string | null;
   note: string | null; status: 'open' | 'fulfilled' | 'cancelled'; createdAt: string; requester: string;
   requesterPhone: string | null; notified: number; accepted: number;
   responders: { name: string; phone: string; bloodType: BloodType }[];

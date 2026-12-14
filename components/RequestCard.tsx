@@ -24,7 +24,8 @@ export default function RequestCard({ request: r, onChange }: { request: BloodRe
       {r.note && <p className="text-sm text-slate-500">{r.note}</p>}
       <p className="mt-1 text-sm text-slate-500">
         {r.requesterPhone ? <>Requested by {r.requester} (<a className="underline" href={`tel:${r.requesterPhone}`}>{r.requesterPhone}</a>) · </> : null}
-        {r.notified ? `${r.notified} alerted within 1 km · ${r.accepted} offered to help` : 'No donor found within 1 km'}
+        {r.notified ? `${r.notified} alerted within ${r.radiusKm} km · ${r.accepted} offered to help` : `No donor found within ${r.radiusKm} km`}
+        {r.nextWidenAt && ` · search widens at ${new Date(r.nextWidenAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`}
       </p>
       {r.responders.length > 0 && (
         <ul className="mt-2 space-y-1 text-sm">

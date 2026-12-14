@@ -131,6 +131,8 @@ lib/
     api.ts               Routes, validation, sessions, rate limits
     db.ts                Schema, seed data, password hashing
     config.ts            Environment loading
+    matching.ts          Donor matching and radius widening
+    scheduler.ts         Timer that widens due requests
     notify.ts            SMS and email delivery
 test/api.test.ts         API tests
 ```
@@ -192,7 +194,20 @@ sequenceDiagram
   S-->>R: Name and phone of donors who accepted
 ```
 
-Only donors **within 1 km** of the pickup point are alerted (`ALERT_RADIUS_M` in `lib/domain.ts`). The seeker is told at once whether any were found, and again when one accepts. Matching uses GPS: donors save their location from the home page, and the seeker shares theirs with the request. Donor locations are never shown to other users. Browsers provide location only on `localhost` or over HTTPS.
+#### Automatic radius widening
+
+Alerts start with donors **within 1 km** and widen to **3, 5 and 10 km**.
+
+- If a radius has nobody new, the search moves to the next one immediately.
+- If donors were alerted but nobody accepts, it widens after **5 minutes** (Critical), **15** (Urgent) or **30** (Normal).
+- It stops once a donor accepts, the request is closed or 10 km is reached. No donor is alerted twice for one request.
+- The seeker is told the result at every step, including when SMS and email could not be delivered.
+
+A timer started by `instrumentation.ts` checks for due requests every 15 seconds. Set `WIDEN_AFTER_SECONDS=60` to demonstrate it quickly. The radii and waits are in `lib/domain.ts`.
+
+Matching uses GPS: donors save their location from the home page (refreshed on later visits if location access stays allowed), and the seeker shares theirs with the request. Donor locations are never shown to other users. Browsers provide location only on `localhost` or over HTTPS.
+
+Donors can turn on browser notifications, which work while the app is open in a tab.
 
 A donor can have one open request per blood type and send at most 3 requests an hour.
 
@@ -270,6 +285,7 @@ Copy `.env.example` to `.env`.
 | `ADMIN_PASSWORD` | Password for the first administrator (required in production) |
 | `SEED_DEMO` | `true` creates demo data; defaults to on outside production |
 | `DB_PATH` | Database file, default `data/bloodbank.db` |
+| `WIDEN_AFTER_SECONDS` | Overrides the wait before widening a search |
 | `NOTIFY_MODE` | `live` sends real messages; anything else simulates |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Twilio credentials |
 | `TWILIO_FROM_NUMBER` or `TWILIO_MESSAGING_SERVICE_SID` | SMS sender |
@@ -297,6 +313,14 @@ npm start
 - Delete any `data/` folder made during development, because it holds the demo accounts.
 - Serve over HTTPS, behind a proxy that sets `X-Forwarded-For`.
 - Use a host with a **persistent disk** and a single instance. Serverless hosts will not keep the SQLite file.
+
+## Backups
+
+```bash
+npm run backup   # writes a copy of the database to backups/
+```
+
+Schedule this on the server and copy the files elsewhere. To restore, stop the app and replace `data/bloodbank.db`, removing any `-wal` or `-journal` files beside it.
 
 ## Known limitations
 

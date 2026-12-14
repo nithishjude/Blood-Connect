@@ -3,13 +3,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import {
   BLOOD_TYPES, LOCALITY_NAMES, POINTS_PER_DONATION, REWARDS, URGENCIES,
-  ALERT_RADIUS_M, distanceMeters, donorTypesFor, nearestArea, nextEligibleDate, type BloodType, type Role,
+  nearestArea, nextEligibleDate, type BloodType, type Role,
 } from '../domain.ts';
-import type { Config } from './config.ts';
 import { all, createBank, createUser, get, insert, now, run, transaction, verifyPassword, type Row } from './db.ts';
+import { alertDonors, type Context } from './matching.ts';
 import { notify } from './notify.ts';
 
-export type Context = { db: DatabaseSync; config: Config };
+export type { Context };
 
 class HttpError extends Error {
   status: number;
@@ -82,7 +82,7 @@ const toUser = (u: Row) => ({
   id: u.id, role: u.role as Role, name: u.name, username: u.username, email: u.email, phone: u.phone,
   bankId: u.bank_id, bankName: u.bank_name, bankStatus: u.bank_status, bloodType: u.blood_type, age: u.age,
   address: u.address, locality: u.locality, available: !!u.available, active: !!u.active, points: u.points,
-  hasLocation: u.lat !== null, lastDonationAt: u.last_donation_at, nextEligibleAt: nextEligibleDate(u.last_donation_at), createdAt: u.created_at,
+  hasLocation: u.lat !== null, locationAt: u.location_at, lastDonationAt: u.last_donation_at, nextEligibleAt: nextEligibleDate(u.last_donation_at), createdAt: u.created_at,
 });
 
 function banks(db: DatabaseSync, onlyApproved: boolean) {
@@ -112,7 +112,7 @@ function requests(db: DatabaseSync, where: string, args: number[], showRequester
     ).map((x) => ({ ...x }));
     return {
       id: r.id, bloodType: r.blood_type, urgency: r.urgency, hospital: r.hospital, locality: r.locality,
-      radiusKm: r.radius_km, note: r.note, status: r.status, createdAt: r.created_at, requester: r.requester,
+      radiusKm: r.radius_km, nextWidenAt: r.status === 'open' && !responders.length ? r.next_widen_at : null, note: r.note, status: r.status, createdAt: r.created_at, requester: r.requester,
       requesterPhone: showRequesterPhone ? r.requester_phone : null, notified: r.notified,
       accepted: responders.length, responders,
     };
@@ -200,7 +200,7 @@ const routes: Route[] = [
 
   ['POST', 'donor/location', 'donor', ({ db, user, body }) => {
     const p = parse(schemas.location, body);
-    run(db, 'UPDATE users SET lat = ?, lng = ? WHERE id = ?', p.lat, p.lng, user.id);
+    run(db, 'UPDATE users SET lat = ?, lng = ?, location_at = ? WHERE id = ?', p.lat, p.lng, now(), user.id);
     return { ok: true };
   }],
 
@@ -231,38 +231,12 @@ const routes: Route[] = [
       fail(409, `You already have an open ${input.bloodType} request. Close it before sending another.`);
     }
     limit(`alert:${user.id}`, 3, 60);
-    const types = donorTypesFor(input.bloodType);
-    const point: [number, number] = [input.lat, input.lng];
-    const area = nearestArea(point);
-    const nearby = all(
-      db,
-      `SELECT id, phone, email, lat, lng, last_donation_at FROM users
-       WHERE role = 'donor' AND active = 1 AND available = 1 AND lat IS NOT NULL AND id <> ?
-       AND blood_type IN (${types.map(() => '?').join(',')})`,
-      user.id, ...types,
-    )
-      .filter((d) => !nextEligibleDate(d.last_donation_at))
-      .map((d) => ({ ...d, metres: distanceMeters(point, [d.lat, d.lng]) }))
-      .filter((d) => d.metres <= ALERT_RADIUS_M)
-      .sort((a, b) => a.metres - b.metres)
-      .slice(0, 100) as Row[];
-
-    const message = `${input.urgency} need for ${input.bloodType} blood at ${input.hospital}.` +
-      `${input.note ? ` ${input.note}` : ''} Sign in to BloodConnect to respond.`;
-    const outcome = nearby.length
-      ? `${nearby.length} compatible donor${nearby.length === 1 ? '' : 's'} within ${ALERT_RADIUS_M / 1000} km of ${input.hospital} ${nearby.length === 1 ? 'has' : 'have'} been alerted. You will be told when someone accepts.`
-      : `No ${input.bloodType} compatible donor is available within ${ALERT_RADIUS_M / 1000} km of ${input.hospital}. Please call a blood bank.`;
-    transaction(db, () => {
-      const requestId = insert(db, 'requests', {
-        requester_id: user.id, blood_type: input.bloodType, urgency: input.urgency, hospital: input.hospital,
-        locality: area, radius_km: ALERT_RADIUS_M / 1000, lat: input.lat, lng: input.lng, note: input.note || null, created_at: now(),
-      });
-      for (const d of nearby) insert(db, 'alerts', { request_id: requestId, donor_id: d.id, message, created_at: now() });
-      insert(db, 'alerts', { donor_id: user.id, message: outcome, created_at: now() });
+    const requestId = insert(db, 'requests', {
+      requester_id: user.id, blood_type: input.bloodType, urgency: input.urgency, hospital: input.hospital,
+      locality: nearestArea([input.lat, input.lng]), radius_km: 0, lat: input.lat, lng: input.lng,
+      note: input.note || null, created_at: now(),
     });
-    const delivery = await notify(config, nearby as any, `${input.bloodType} blood needed`, message);
-    await notify(config, [user as any], 'Your blood request', outcome);
-    return { notified: nearby.length, message: outcome, delivery };
+    return alertDonors({ db, config }, requestId, 0);
   }],
 
   ['POST', 'requests/:id/status', 'any', ({ db, user, body, params }) => {
